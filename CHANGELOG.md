@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- The font tool's `--font` option accepts http(s) URLs and downloads them to a
+  local cache, in addition to local files.
+- The font tool can download fonts from Google Fonts by family name with the
+  new `--google-font` option, including axis selections such as
+  `Roboto Serif:wght@700`. The cache location is configurable with
+  `--font-cache-dir` or the `PTE_FONT_CACHE` environment variable.
+- The ESPHome component accepts font URLs in `font_file` and a new
+  `google_font` option, downloading and caching fonts at validation time, with
+  the cache location controlled by `font_cache_dir`.
+
 ## [2.2.0] - 2026-09-07
 
 ### Changed

@@ -49,12 +49,15 @@ python -m pip install Pillow fonttools
 ## Usage
 
 ```sh
-python fontsampler.py --font <font-file> --output <output.c> [options]
+python fontsampler.py (--font <font-file-or-url> | --google-font <family>)
+                      --output <output.c> [options]
 ```
 
 Options:
 
-- `--font`: input TTF or OTF file.
+- `--font`: input TTF or OTF file, or an http(s) URL to download one.
+- `--google-font FAMILY`: download a font from Google Fonts by family name.
+- `--font-cache-dir DIR`: directory for downloaded fonts.
 - `--output`: generated C file.
 - `--range`: decimal or `0x` Unicode ranges; repeat the option as needed.
 - `--symbols`: individual Unicode characters to include.
@@ -65,6 +68,31 @@ Options:
 Without `--range`, `--symbols`, or `--all`, the default set is
 `U+0020–U+007E` and `U+00A0–U+00FF`. Using `--symbols` alone includes only
 those symbols. Overlapping selections are deduplicated.
+
+### Downloading fonts
+
+`--font` accepts an http(s) URL in place of a local file:
+
+```sh
+python fontsampler.py \
+  --font "https://github.com/google/fonts/raw/main/ofl/roboto/Roboto%5Bwdth,wght%5D.ttf" \
+  --output roboto.c
+```
+
+`--google-font` downloads any family from
+[fonts.google.com](https://fonts.google.com) by name. The name also accepts
+Google's axis syntax for selecting variable-font instances:
+
+```sh
+python fontsampler.py --google-font "Roboto" --output roboto_regular.c
+python fontsampler.py --google-font "Roboto Serif:wght@700" --output roboto_serif_bold.c
+```
+
+Downloaded fonts are cached and re-used on later runs. The cache directory
+defaults to the `PTE_FONT_CACHE` environment variable, or otherwise
+`~/.cache/pte-fonts` on Linux, `~/Library/Caches/pte-fonts` on macOS, and
+`%LOCALAPPDATA%\pte-fonts` on Windows. Override it per run with
+`--font-cache-dir`.
 
 ### Examples
 

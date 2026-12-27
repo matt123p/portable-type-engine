@@ -26,7 +26,9 @@ if importlib.util.find_spec("fontTools") is None:
     sys.modules["fontTools.varLib"] = varlib
     sys.modules["fontTools.varLib.instancer"] = instancer
 
+import fontsource
 import fontsampler
+from unittest import mock
 
 
 def value(amount=0):
@@ -436,6 +438,150 @@ class FontSamplerTests(unittest.TestCase):
         self.assertEqual([(kern.first, kern.second, kern.amount)
                           for kern in sampler.m_kerns],
                          [(65, 66, -20), (97, 65, -5)])
+
+
+class FontSourceTests(unittest.TestCase):
+    def test_is_url_detects_schemes(self):
+        self.assertTrue(fontsource.is_url("https://example.com/font.ttf"))
+        self.assertTrue(fontsource.is_url("http://example.com/font.ttf"))
+        self.assertFalse(fontsource.is_url("fonts/MyFont.ttf"))
+        self.assertFalse(fontsource.is_url("ftp://example.com/font.ttf"))
+
+    def test_default_cache_dir_prefers_environment_override(self):
+        with mock.patch.dict("os.environ", {"PTE_FONT_CACHE": "/tmp/pte"}):
+            self.assertEqual(fontsource.default_cache_dir(), Path("/tmp/pte"))
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertNotIn(str(Path("/tmp/pte")),
+                             str(fontsource.default_cache_dir()))
+
+    def test_resolve_font_returns_existing_local_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            font = Path(directory) / "MyFont.ttf"
+            font.write_bytes(b"\x00\x01\x00\x00")
+
+            self.assertEqual(fontsource.resolve_font(str(font)), font)
+
+    def test_resolve_font_rejects_missing_file(self):
+        with self.assertRaises(fontsource.FontSourceError):
+            fontsource.resolve_font("missing/MyFont.ttf")
+
+    def test_download_font_caches_downloads(self):
+        data = b"\x00\x01\x00\x00font"
+        calls = []
+
+        def fake_fetch(url, user_agent=None):
+            calls.append(url)
+            return data
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fontsource, "_fetch", side_effect=fake_fetch):
+                cached = fontsource.download_font(
+                    "https://example.com/fonts/MyFont.ttf", directory)
+                again = fontsource.download_font(
+                    "https://example.com/fonts/MyFont.ttf", directory)
+
+            self.assertEqual(calls,
+                             ["https://example.com/fonts/MyFont.ttf"])
+            self.assertEqual(again, cached)
+            self.assertTrue(cached.name.endswith("-MyFont.ttf"))
+            self.assertEqual(cached.read_bytes(), data)
+
+    def test_download_font_rejects_html_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fontsource, "_fetch", return_value=b"""
+                    <!DOCTYPE html><html><body>Not found</body></html>"""):
+                with self.assertRaises(fontsource.FontSourceError):
+                    fontsource.download_font(
+                        "https://example.com/fonts/MyFont.ttf", directory)
+
+    def test_download_font_rejects_non_url(self):
+        with self.assertRaises(fontsource.FontSourceError):
+            fontsource.download_font("fonts/MyFont.ttf")
+
+    def test_resolve_google_font_downloads_truetype_subset(self):
+        css = """
+        @font-face {
+          font-family: 'Roboto';
+          src: url(https://fonts.gstatic.com/s/roboto/v30/latin-ext.woff2)
+               format('woff2');
+        }
+        @font-face {
+          font-family: 'Roboto';
+          src: url(https://fonts.gstatic.com/s/roboto/v30/latin.woff2)
+               format('woff2');
+        }
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fontsource, "_request_css", return_value=css), \
+                 mock.patch.object(fontsource, "_fetch",
+                                   return_value=b"\x00\x01\x00\x00font") as fetch:
+                cached = fontsource.resolve_google_font("Roboto", directory)
+
+            requested = fetch.call_args[0][0]
+            self.assertEqual(
+                requested,
+                "https://fonts.gstatic.com/s/roboto/v30/latin.woff2")
+            self.assertEqual(cached.parent, Path(directory))
+
+    def test_resolve_google_font_prefers_truetype_urls(self):
+        css = ("src: url(https://fonts.gstatic.com/s/f/v1/full.woff) "
+               "format('woff');"
+               "src: url(https://fonts.gstatic.com/s/f/v1/full.ttf) "
+               "format('truetype');")
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fontsource, "_request_css", return_value=css), \
+                 mock.patch.object(fontsource, "_fetch",
+                                   return_value=b"\x00\x01\x00\x00font") as fetch:
+                fontsource.resolve_google_font("Roboto", directory)
+
+            self.assertTrue(fetch.call_args[0][0].endswith("full.ttf"))
+
+    def test_resolve_google_font_rejects_unknown_family(self):
+        with mock.patch.object(fontsource, "_fetch",
+                               side_effect=fontsource.FontSourceError(
+                                   "server returned 404")):
+            with self.assertRaises(fontsource.FontSourceError):
+                fontsource.resolve_google_font("NoSuchFont", "/tmp/opencode")
+
+    def test_resolve_google_font_rejects_empty_name(self):
+        with self.assertRaises(fontsource.FontSourceError):
+            fontsource.resolve_google_font("  ")
+
+
+class FontOptionTests(unittest.TestCase):
+    def test_google_font_and_cache_dir_options(self):
+        args = fontsampler.create_argument_parser().parse_args([
+            "--google-font", "Roboto:wght@700", "--output", "generated.c",
+            "--font-cache-dir", ".font-cache",
+        ])
+
+        self.assertEqual(args.google_font, "Roboto:wght@700")
+        self.assertEqual(args.font_cache_dir, ".font-cache")
+        self.assertIsNone(args.font_file)
+
+    def test_font_accepts_a_url(self):
+        args = fontsampler.create_argument_parser().parse_args([
+            "--font", "https://example.com/fonts/MyFont.ttf",
+            "--output", "generated.c",
+        ])
+
+        self.assertEqual(args.font_file,
+                         "https://example.com/fonts/MyFont.ttf")
+        self.assertIsNone(args.google_font)
+
+    def test_font_and_google_font_are_mutually_exclusive(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                fontsampler.create_argument_parser().parse_args([
+                    "--font", "font.ttf", "--google-font", "Roboto",
+                    "--output", "generated.c",
+                ])
+
+    def test_font_or_google_font_is_required(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                fontsampler.create_argument_parser().parse_args(
+                    ["--output", "generated.c"])
 
 
 if __name__ == "__main__":

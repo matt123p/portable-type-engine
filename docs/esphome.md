@@ -198,7 +198,14 @@ pte_font:
 
 Available options:
 
-- `font_file`: Path to a TTF/OTF font file (required)
+- `font_file`: Path to a TTF/OTF font file, or an http(s) URL to download one
+  (required unless `google_font` is used)
+- `google_font`: Download the named family from
+  [fonts.google.com](https://fonts.google.com); accepts Google's axis syntax
+  such as `Roboto Serif:wght@700`
+- `font_cache_dir`: Directory for fonts downloaded from `font_file` URLs or
+  `google_font`; defaults to the `PTE_FONT_CACHE` environment variable or a
+  platform cache directory
 - `ranges`: List of Unicode ranges like `"0x20-0x7e,0xa0-0xff"` or multiple strings
 - `symbols`: Individual characters to include (e.g., `"€£→✓"`)
 - `all_glyphs`: Include every glyph mapped by the font (for icon fonts)
@@ -208,6 +215,36 @@ Available options:
 The component generates a C file in the `.esphome` build directory and
 creates suffixed IDs starting at size 6. The generated font is sampled at 128
 pixels.
+
+### Google Fonts
+
+Declare a Google Fonts family directly; it is downloaded and cached at
+validation time:
+
+```yaml
+pte_font:
+  - id: ui_serif
+    google_font: "Roboto Serif:wght@700"
+    ranges:
+      - "0x20-0x7e"
+```
+
+Downloaded fonts are cached and re-used by later builds, so the font is
+fetched only once per machine. Set `PTE_FONT_CACHE` or `font_cache_dir` to
+control the cache location, for example to share it with a continuous
+integration job.
+
+### Fonts from a URL
+
+`font_file` also accepts an http(s) URL:
+
+```yaml
+pte_font:
+  - id: ui_custom
+    font_file: "https://github.com/google/fonts/raw/main/ofl/roboto/Roboto%5Bwdth,wght%5D.ttf"
+    ranges:
+      - "0x20-0x7e"
+```
 
 For variable fonts, set axes:
 

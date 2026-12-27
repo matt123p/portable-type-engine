@@ -18,6 +18,8 @@ PteFont = pte_font_ns.class_("PteFont", font.Font)
 CONF_SOURCE_SIZE = "source_size"
 CONF_SIZE_IDS = "_size_ids"
 CONF_FONT_FILE = "font_file"
+CONF_GOOGLE_FONT = "google_font"
+CONF_FONT_CACHE_DIR = "font_cache_dir"
 CONF_RANGES = "ranges"
 CONF_SYMBOLS = "symbols"
 CONF_ALL_GLYPHS = "all_glyphs"
@@ -98,11 +100,7 @@ def _generate_font_file(config, id_prefix):
             "Install with: pip install Pillow fontTools"
         )
 
-    font_file = CORE.relative_config_path(config[CONF_FONT_FILE])
-    if not font_file.exists():
-        raise cv.Invalid(f"font file not found: {font_file}")
-
-    # Import FontSampler from the font_tool
+    # Import FontSampler and fontsource from the font_tool
     # When checking out src/, font-tool is at src/font-tool
     font_tool_dir = _COMPONENT_DIR.parent.parent / "font-tool"
     if not font_tool_dir.exists():
@@ -115,9 +113,28 @@ def _generate_font_file(config, id_prefix):
         sys.path.insert(0, str(font_tool_dir))
 
     try:
+        import fontsource
         from fontsampler import FontSampler, parse_ranges
     except ImportError:
-        raise cv.Invalid("Could not import FontSampler from font_tool")
+        raise cv.Invalid("Could not import font_tool modules")
+
+    # Resolve the font source to a local file, downloading from a URL or
+    # Google Fonts and caching locally when required.
+    cache_dir = config.get(CONF_FONT_CACHE_DIR)
+    if cache_dir:
+        cache_dir = str(CORE.relative_config_path(cache_dir))
+    try:
+        if CONF_GOOGLE_FONT in config:
+            font_file = fontsource.resolve_google_font(
+                config[CONF_GOOGLE_FONT], cache_dir
+            )
+        else:
+            font_file = fontsource.resolve_font(
+                config[CONF_FONT_FILE], cache_dir
+            )
+    except fontsource.FontSourceError as e:
+        raise cv.Invalid(f"Unable to obtain font: {e}")
+    font_file = str(font_file)
 
     # Get font parameters
     unicode_ranges = None
@@ -203,12 +220,14 @@ def _validate_config(config):
     has_source = CONF_SOURCE in config
     has_font = CONF_FONT in config
     has_font_file = CONF_FONT_FILE in config
+    has_google_font = CONF_GOOGLE_FONT in config
 
     # Check for conflicting options
-    options_count = sum([has_file, has_font, has_font_file])
+    options_count = sum([has_file, has_font, has_font_file, has_google_font])
     if options_count > 1:
         raise cv.Invalid(
-            "Only one of font, file+source, or font_file may be specified"
+            "Only one of font, file+source, font_file, or google_font "
+            "may be specified"
         )
 
     if has_file != has_source:
@@ -220,13 +239,17 @@ def _validate_config(config):
             "source is already bundled; select it with the font option instead"
         )
 
-    # Handle font_file option - generate the font
-    if has_font_file:
-        # Validate font_file options
+    # Handle font_file and google_font options - generate the font
+    if has_font_file or has_google_font:
+        # Validate generation options
         if CONF_SOURCE_SIZE in config:
-            raise cv.Invalid("source_size cannot be used with font_file")
+            raise cv.Invalid(
+                "source_size cannot be used with font_file or google_font"
+            )
         if CONF_SOURCE in config:
-            raise cv.Invalid("source cannot be used with font_file")
+            raise cv.Invalid(
+                "source cannot be used with font_file or google_font"
+            )
 
         # Generate the font file with id prefix to avoid name collisions
         generated_file, source_name = _generate_font_file(config, config[CONF_ID])
@@ -237,7 +260,7 @@ def _validate_config(config):
         config[CONF_SOURCE_SIZE] = _SAMPLE_SIZE
 
     # Default to roboto_regular if no font specified
-    if not has_file and not has_font and not has_font_file:
+    if not any((has_file, has_font, has_font_file, has_google_font)):
         config[CONF_FONT] = "roboto_regular"
 
     # Determine source size
@@ -298,7 +321,9 @@ CONFIG_SCHEMA = cv.All(
                 min=1, max=MAX_SOURCE_SIZE
             ),
             # Font file generation options
-            cv.Optional(CONF_FONT_FILE): cv.file_,
+            cv.Optional(CONF_FONT_FILE): cv.string_strict,
+            cv.Optional(CONF_GOOGLE_FONT): cv.string_strict,
+            cv.Optional(CONF_FONT_CACHE_DIR): cv.string_strict,
             cv.Optional(CONF_RANGES): cv.ensure_list(cv.string_strict),
             cv.Optional(CONF_SYMBOLS): cv.string_strict,
             cv.Optional(CONF_ALL_GLYPHS): cv.boolean,

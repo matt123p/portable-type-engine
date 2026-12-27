@@ -65,7 +65,8 @@ lvgl:
         text_font: ui_font_24
 ```
 
-Custom fonts can be generated automatically from TTF/OTF files:
+Custom fonts can be generated automatically from local TTF/OTF files, font
+URLs, or Google Fonts family names:
 
 ```yaml
 pte_font:
@@ -75,6 +76,9 @@ pte_font:
       - "0x20-0x7e"    # ASCII printable
       - "0xa0-0xff"    # Latin-1 supplement
     symbols: "€£→✓"    # Additional symbols
+
+  - id: ui_serif
+    google_font: "Roboto Serif:wght@700"
 ```
 
 One `pte_font` entry automatically creates suffixed IDs from size 6 through
@@ -105,7 +109,7 @@ It has the following features:
 3. Very small compact C code, with a single dependency of stdlib
 4. Can render the font at any size at run time from a single font definition
 5. High quality font output - Characters are rendered to sub-pixel placement and with full anti-aliasing
-6. A simple python tool is included to convert any TrueType or OpenType font to a C for inclusion in your project
+6. A simple python tool is included to convert any TrueType or OpenType font to a C for inclusion in your project; fonts can be local files, downloads from a URL, or Google Fonts family names
 7. Compact font definitions, each font is compressed using run-length encoding.
 8. Unicode glyph tables with UTF-8 text input.
 

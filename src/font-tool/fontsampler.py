@@ -7,6 +7,8 @@ import shlex
 import re
 from io import BytesIO
 
+import fontsource
+
 class Glyph:
     def __init__(self, c, code, width, height, xoffset, yoffset, ptr, xadvance):
         self.c = c
@@ -489,8 +491,18 @@ def create_argument_parser():
     parser = argparse.ArgumentParser(
         description="Convert font files into C arrays for Portable Type Engine."
     )
-    parser.add_argument("--font", dest="font_file", required=True,
-                        help="Path to the input font file.")
+    sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--font", dest="font_file",
+        help=("Path to the input font file, or an http(s) URL to download "
+              "one. Downloaded fonts are cached locally."))
+    sources.add_argument("--google-font", dest="google_font", metavar="FAMILY",
+        help=("Download a font from Google Fonts by family name, for "
+              "example 'Roboto' or 'Roboto:wght@700'."))
+    parser.add_argument("--font-cache-dir", dest="font_cache_dir",
+        default=None, metavar="DIR",
+        help=("Directory for downloaded fonts. Defaults to the "
+              "PTE_FONT_CACHE environment variable or a platform cache "
+              "directory."))
     parser.add_argument("--output", dest="output_file", required=True,
                         help="Path to the output C file.")
     parser.add_argument("--range", dest="ranges", nargs="+",
@@ -513,10 +525,23 @@ def main(argv=None):
     command_args = list(sys.argv[1:] if argv is None else argv)
     args = create_argument_parser().parse_args(command_args)
 
-    font_file = args.font_file
     output_file = args.output_file
     unicode_ranges = (args.ranges
                       if args.ranges or args.symbols or args.all_glyphs else None)
+
+    # Obtain the font file, downloading when a URL or Google Fonts family
+    # name was given.
+    try:
+        if args.google_font is not None:
+            font_file = fontsource.resolve_google_font(
+                args.google_font, args.font_cache_dir)
+        else:
+            font_file = fontsource.resolve_font(
+                args.font_file, args.font_cache_dir)
+    except fontsource.FontSourceError as e:
+        print("Unable to obtain the font:", e)
+        return 1
+    font_file = str(font_file)
 
     # Also load the font via fontTools.
     try:
