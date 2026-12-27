@@ -72,6 +72,11 @@ static void bitmapDecoderInit(pte_bitmap_decoder * decoder, const pte_base_font 
     decoder->count = 0;
 }
 
+static int pteSourcePadding(int ra, int rb, int sub_offset_x)
+{
+    return ((rb * sub_offset_x) / ra) / rb;
+}
+
 /* Precompute the EXACT boundaries of the old c -= ra; c += rb loop once
  * per glyph. A bucket always consumes at least one X step, even at ra > rb.
  * Do not replace span with samples: padding contributes to the denominator.
@@ -79,7 +84,7 @@ static void bitmapDecoderInit(pte_bitmap_decoder * decoder, const pte_base_font 
 static int pteResamplePrepare(pte_bitmap_decoder * decoder, pte_resample_buffer * buffer,
                              int src_width, int ra, int rb, int sub_offset_x)
 {
-    int x = -((rb * sub_offset_x) / ra) / rb;
+    int x = -pteSourcePadding(ra, rb, sub_offset_x);
     int distance = src_width - x;
     int step = ra < rb ? ra : rb;
     int count = distance > 0 ? (int)(((int64_t)distance - 1) * step / rb) + 1 : 1;
@@ -114,22 +119,30 @@ static int pteRepeatedRow(const pte_bitmap_decoder * decoder, int row)
     return (decoder->repeat_rows[row >> 3] & (0x80 >> (row & 7))) != 0;
 }
 
-/* Consume runs in chunks bounded by destination buckets. A white run skips
- * its source pixels; a black run adds its length instead of incrementing once
- * for every pixel. Runs may continue across literal source scanlines.
- */
+static void pteEnsureRun(pte_rice_state * state)
+{
+    while(state->pixels_to_go == 0) {
+        if(state->switch_col) state->col = !state->col;
+        state->pixels_to_go = riceReadRun(state);
+        state->switch_col = 1;
+    }
+}
+
+/* Runs may continue across literal source scanlines. */
 static void pteResampleLiteral(pte_bitmap_decoder * decoder)
 {
     pte_rice_state * state = &decoder->rice;
     for(int p = 0; p < decoder->count; ++p) {
         int remaining = decoder->buckets[p].samples;
+        /* Leave exact run boundaries for the next nonempty bucket. */
+        if(state->pixels_to_go >= remaining) {
+            decoder->buckets[p].previous = state->col ? (unsigned int)remaining : 0;
+            state->pixels_to_go -= remaining;
+            continue;
+        }
         unsigned int coverage = 0;
         while(remaining > 0) {
-            while(state->pixels_to_go == 0) {
-                if(state->switch_col) state->col = !state->col;
-                state->pixels_to_go = riceReadRun(state);
-                state->switch_col = 1;
-            }
+            pteEnsureRun(state);
             int take = state->pixels_to_go < remaining ? state->pixels_to_go : remaining;
             if(state->col) coverage += (unsigned int)take;
             state->pixels_to_go -= take;

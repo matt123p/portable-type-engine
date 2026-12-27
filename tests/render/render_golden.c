@@ -18,6 +18,50 @@ static unsigned char canvas[WIDTH * HEIGHT];
 static int public_adapter;
 static pte_base_font * fonts[4];
 
+#ifdef PTE_GOLDEN_LVGL
+/* Compare the descriptor with actual ink at the measurement origin, including
+ * the one-pixel top margin. Exercise both sides of the 16x16 coverage limit. */
+static void verify_metrics(void)
+{
+    const int sizes[] = {7, 8, 9, 12, 18, 24, 48, 127, 128, 144};
+    for(int f = 0; f < 4; ++f) {
+        const pte_base_font * src = fonts[f];
+        for(size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); ++s) {
+            pte_font_dsc_t dsc = {.src = src, .size = sizes[s], .last_metrics_code = UINT32_MAX};
+            for(int i = 0; i < src->m_number_glyphs; ++i) {
+                const pte_glyph * g = &src->m_gylphs[i];
+                int x = scale_box(&dsc, LV_MAX(0, -g->xoffset) + 2) + 4;
+                int y = scale_value(&dsc, src->m_baseline) + 4;
+                int w = LV_MAX(x + scale_box(&dsc, g->xadvance + g->width + 4) + 4, 8);
+                int h = LV_MAX(scale_value(&dsc, src->m_line_height) * 2 + 8, 8);
+                if(w * h > (int)sizeof(canvas)) abort();
+                memset(canvas, 0, w * h);
+                pte_render_ctx_t ctx = {.bitmap = canvas, .width = w, .height = h, .stride = w};
+                draw_glyph(&dsc, g, x, y, &ctx);
+                int left = w, right = -1, top = h, bottom = -1;
+                for(int row = 0; row < h; ++row) {
+                    for(int col = 0; col < w; ++col) {
+                        if(!canvas[row * w + col]) continue;
+                        left = LV_MIN(left, col);
+                        right = LV_MAX(right, col);
+                        top = LV_MIN(top, row);
+                        bottom = row;
+                    }
+                }
+                measure_glyph(&dsc, g);
+                if(dsc.last_metrics_box_w != (right < 0 ? 0 : right - left + 1) ||
+                   dsc.last_metrics_box_h != (right < 0 ? 0 : bottom - top + 2) ||
+                   dsc.last_metrics_ofs_x != (right < 0 ? 0 : left - x) ||
+                   dsc.last_metrics_ofs_y != (right < 0 ? 0 : top - y - 1)) {
+                    fprintf(stderr, "Metrics mismatch: font %d size %d U+%04X\n", f, sizes[s], g->code);
+                    exit(1);
+                }
+            }
+        }
+    }
+}
+#endif
+
 void hw_blendPixel(int x, int y, int alpha, int colour)
 {
     if(x >= 0 && y >= 0 && x < WIDTH && y < HEIGHT) {
@@ -222,6 +266,7 @@ int main(int argc, char ** argv)
     fonts[3] = get_Roboto_Bold_Italic();
 #ifdef PTE_GOLDEN_LVGL
     lv_init();
+    verify_metrics();
 #endif
     for(int scenario = 0; scenario < 9; ++scenario) {
 #ifdef PTE_GOLDEN_LVGL

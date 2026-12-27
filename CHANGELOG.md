@@ -1,11 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [2.2.1] - 2026-12-27
+
+### Changed
+
+- Native and LVGL rendering now skip the inner sampling loop when one
+  compressed run covers all the samples for an output pixel on a source row.
+- LVGL now measures glyph bounds directly from compressed runs when possible.
+  It falls back to full coverage calculations when clipping or alpha rounding
+  could affect the bounds. The bitmap callback uses the offsets already in the
+  glyph descriptor. Neither change adds a runtime glyph cache.
 
 ### Added
 
-- The font tool's `--font` option accepts http(s) URLs and downloads them to a
-  local cache, in addition to local files.
+- The font tool's `--font` option now accepts HTTP and HTTPS URLs as well as
+  local files. Downloaded font files are cached on disk for subsequent builds.
 - The font tool can download fonts from Google Fonts by family name with the
   new `--google-font` option, including axis selections such as
   `Roboto Serif:wght@700`. The cache location is configurable with
@@ -13,6 +22,9 @@
 - The ESPHome component accepts font URLs in `font_file` and a new
   `google_font` option, downloading and caching fonts at validation time, with
   the cache location controlled by `font_cache_dir`.
+- Added an illustrated architecture guide and regression tests that compare
+  LVGL glyph measurements with rendered pixels across all four bundled Roboto
+  styles at ten sizes.
 
 ## [2.2.0] - 2026-09-07
 
@@ -74,6 +86,7 @@
 
 - Maintenance release. The GitHub release did not include detailed change notes.
 
+[2.2.1]: https://github.com/matt123p/portable-type-engine/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/matt123p/portable-type-engine/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/matt123p/portable-type-engine/releases/tag/v2.1.1
 [2.1.0]: https://github.com/matt123p/portable-type-engine/releases/tag/v2.1.0

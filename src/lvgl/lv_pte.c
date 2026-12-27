@@ -258,6 +258,39 @@ static void blend_pixel(pte_render_ctx_t * ctx, int32_t x, int32_t y, int32_t al
 
 #include "pte_resample.h"
 
+typedef struct {
+    int first, last;
+} pte_ink_span;
+
+/* Only the outermost black runs matter for bounds. Keep the previous
+ * literal span across Y groups because a group can start with a repeat. */
+static void measure_rows(pte_bitmap_decoder * decoder, int width, int lines, int y,
+                         pte_ink_span * previous, pte_render_ctx_t * ctx)
+{
+    pte_rice_state * state = &decoder->rice;
+    for(int i = 0; i < lines; ++i, ++decoder->row) {
+        if(!pteRepeatedRow(decoder, decoder->row)) {
+            previous->first = width;
+            previous->last = -1;
+            for(int x = 0; x < width;) {
+                pteEnsureRun(state);
+                int take = LV_MIN(state->pixels_to_go, width - x);
+                if(state->col) {
+                    if(previous->last < 0) previous->first = x;
+                    previous->last = x + take - 1;
+                }
+                x += take;
+                state->pixels_to_go -= take;
+            }
+        }
+        if(previous->last < 0 || y < 0 || y >= ctx->height) continue;
+        ctx->min_x = LV_MIN(ctx->min_x, previous->first);
+        ctx->max_x = LV_MAX(ctx->max_x, previous->last);
+        ctx->min_y = LV_MIN(ctx->min_y, y);
+        ctx->max_y = y;
+    }
+}
+
 static void blt_horz_cmprs_resize(pte_bitmap_decoder * decoder, pte_resample_buffer * buffer,
                                   int32_t src_width, int32_t dst_x, int32_t dst_y, int32_t ra, int32_t rb,
                                   int32_t sub_offset_x, int32_t lines, int32_t overspill, pte_render_ctx_t * ctx)
@@ -304,6 +337,19 @@ static void draw_glyph(const pte_font_dsc_t * dsc, const pte_glyph * glyph, int3
     int32_t sub_offset_y = rb - mod_y - 1;
     if(sub_offset_y) --offset_y;
 
+    /* A single ink sample survives integer alpha rounding when the bucket
+     * area is <= 256. Otherwise, or if X clipping can hide an entire run,
+     * use the full coverage calculation. Y grouping stays identical. */
+    const int step = LV_MIN(ra, rb);
+    int padding = 0;
+    bool bounds_only = ctx->measure && (rb - 1) / ra < 16 && offset_x >= 0;
+    pte_ink_span previous = {0, -1};
+    if(bounds_only) {
+        padding = pteSourcePadding(ra, rb, sub_offset_x);
+        bounds_only = ((int64_t)glyph->width + padding - 1) * step / rb + offset_x < ctx->width;
+        if(bounds_only) ctx->min_x = glyph->width;
+    }
+
     while(!finished) {
         acc -= ra;
         if(acc <= 0) {
@@ -321,7 +367,11 @@ static void draw_glyph(const pte_font_dsc_t * dsc, const pte_glyph * glyph, int3
                 finished = true;
             }
 
-            if(lines > 0) {
+            if(bounds_only && lines > 0) {
+                measure_rows(&decoder, glyph->width, LV_MIN(lines, glyph->height - decoder.row),
+                             offset_y, &previous, ctx);
+            }
+            else if(lines > 0) {
                 blt_horz_cmprs_resize(&decoder, &buffer, glyph->width, offset_x, offset_y,
                                       ra, rb, sub_offset_x, lines,
                                       overspill, ctx);
@@ -331,6 +381,11 @@ static void draw_glyph(const pte_font_dsc_t * dsc, const pte_glyph * glyph, int3
             acc += rb;
         }
         ++cy;
+    }
+    if(bounds_only && ctx->max_x >= 0) {
+        /* Invert the resampler's ceil-spaced bucket boundaries once. */
+        ctx->min_x = offset_x + ((int64_t)ctx->min_x + padding) * step / rb;
+        ctx->max_x = offset_x + ((int64_t)ctx->max_x + padding) * step / rb;
     }
     lv_free(buffer.buckets);
 }
@@ -400,7 +455,6 @@ static const void * pte_get_glyph_bitmap_cb(lv_font_glyph_dsc_t * glyph_dsc, lv_
     const pte_glyph * glyph = find_glyph(dsc->src, glyph_dsc->gid.index);
     if(glyph == NULL || draw_buf == NULL) return NULL;
 
-    measure_glyph(dsc, glyph);
     lv_memzero(draw_buf->data, draw_buf->header.stride * glyph_dsc->box_h);
     pte_render_ctx_t ctx = {
         .bitmap = draw_buf->data,
@@ -408,6 +462,6 @@ static const void * pte_get_glyph_bitmap_cb(lv_font_glyph_dsc_t * glyph_dsc, lv_
         .width = glyph_dsc->box_w,
         .height = glyph_dsc->box_h,
     };
-    draw_glyph(dsc, glyph, -dsc->last_metrics_ofs_x, -dsc->last_metrics_ofs_y, &ctx);
+    draw_glyph(dsc, glyph, -glyph_dsc->ofs_x, glyph_dsc->ofs_y + glyph_dsc->box_h, &ctx);
     return draw_buf;
 }

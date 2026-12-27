@@ -1,6 +1,6 @@
-# Portable Type Engine v2.2.0
+# Portable Type Engine v2.2.1
 
-Release v2.2.0 - 7 September 2026
+Release v2.2.1 - 27 December 2026
 
 Please the LICENSE file for details of licensing.
 
